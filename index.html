@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Lembah Panen</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+html,body{margin:0;height:100%;background:#1c2b22;color:#f3ecd2;font-family:"Trebuchet MS",system-ui,sans-serif;touch-action:none;overflow:hidden}
+#app{height:100%;display:flex;flex-direction:column;align-items:center;gap:6px;padding:calc(env(safe-area-inset-top) + 6px) 8px calc(env(safe-area-inset-bottom) + 8px)}
+#hud{display:flex;gap:14px;font-size:15px;flex-wrap:wrap;justify-content:center}
+#hud b{color:#ffd166}
+canvas{image-rendering:pixelated;border:3px solid #3b2a1a;border-radius:6px;background:#5fa04f}
+#msg{min-height:20px;font-size:14px;color:#cfe8b8;text-align:center}
+#tools{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+#tools button{background:#2e4636;color:#f3ecd2;border:2px solid #456a52;border-radius:8px;padding:6px 10px;font:inherit;font-size:14px}
+#tools button.on{background:#e0b84a;color:#2a1d0c;border-color:#fff1b8}
+#ctl{display:flex;width:100%;max-width:520px;justify-content:space-between;align-items:center;flex:1;min-height:0}
+#pad{display:grid;grid-template-columns:repeat(3,52px);grid-template-rows:repeat(3,52px);gap:4px}
+#pad button,#act{background:#2e4636;color:#f3ecd2;border:2px solid #456a52;border-radius:12px;font-size:22px}
+#pad button:active,#act:active{background:#456a52}
+#act{width:92px;height:92px;border-radius:50%;background:#a33b2b;border-color:#e58c7b;font:inherit;font-size:17px}
+#rst{position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 4px);background:none;border:0;color:#7e9c86;font-size:12px}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="hud"></div>
+  <canvas id="c" width="320" height="224"></canvas>
+  <div id="msg"></div>
+  <div id="tools"></div>
+  <div id="ctl">
+    <div id="pad">
+      <span></span><button data-d="0">▲</button><span></span>
+      <button data-d="3">◀</button><span></span><button data-d="1">▶</button>
+      <span></span><button data-d="2">▼</button><span></span>
+    </div>
+    <button id="act">Aksi</button>
+  </div>
+</div>
+<button id="rst">Mulai baru</button>
+<script>
+const T=16,W=20,H=14,cv=document.getElementById('c'),g=cv.getContext('2d');
+const CR=[{n:'Jagung',d:3,s:10,p:40,c:'#f2c230'},{n:'Cabai',d:2,s:5,p:25,c:'#d62828'},{n:'Padi',d:4,s:15,p:70,c:'#e0b84a'}];
+const TOOLS=['Cangkul','Siram','Jagung','Cabai','Padi'];
+const DX=[0,1,0,-1],DY=[-1,0,1,0],KEY='lembah-panen-v1';
+const fresh=()=>({day:1,coin:50,en:30,x:8,y:4,dir:2,soil:{},crop:{},inv:[0,0,0],tool:0});
+let S;
+try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+if(!S||!S.soil)S=fresh();
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const $=id=>document.getElementById(id);
+const say=t=>$('msg').textContent=t;
+
+function house(x,y){return x>=1&&x<=4&&y<=2}
+function box(x,y){return x==17&&y==2}
+function solid(x,y){return x<0||y<0||x>=W||y>=H||house(x,y)||box(x,y)}
+function farm(x,y){return x>=2&&x<=17&&y>=5&&y<=12}
+
+function move(d){
+  S.dir=d;
+  const nx=S.x+DX[d],ny=S.y+DY[d];
+  if(!solid(nx,ny)){S.x=nx;S.y=ny}
+  draw();
+}
+
+function act(){
+  const fx=S.x+DX[S.dir],fy=S.y+DY[S.dir],k=fx+','+fy;
+  if(house(fx,fy)){return sleep()}
+  if(box(fx,fy)){return sell()}
+  const c=S.crop[k];
+  if(c&&c.g>=CR[c.t].d){
+    delete S.crop[k];S.inv[c.t]++;
+    say('Panen '+CR[c.t].n+'! Jual lewat kotak di kanan atas.');
+    return refresh();
+  }
+  if(!farm(fx,fy))return say('Itu bukan lahan. Olah tanah di area bawah.');
+  if(S.en<=0)return say('Kamu kelelahan. Masuk rumah untuk tidur.');
+  const t=S.tool;
+  if(t==0){
+    if(S.soil[k])return say('Tanah ini sudah dicangkul.');
+    S.soil[k]=1;S.en--;
+  }else if(t==1){
+    if(!S.soil[k])return say('Cangkul tanahnya dulu.');
+    if(S.soil[k]==2)return say('Tanah ini sudah basah.');
+    S.soil[k]=2;S.en--;
+  }else{
+    const ty=t-2,cr=CR[ty];
+    if(!S.soil[k])return say('Cangkul tanahnya dulu.');
+    if(c)return say('Sudah ada tanaman di sini.');
+    if(S.coin<cr.s)return say('Uang kurang. Benih '+cr.n+' Rp'+cr.s+'.');
+    S.coin-=cr.s;S.crop[k]={t:ty,g:0};
+    say(cr.n+' ditanam. Siram tiap hari, matang dalam '+cr.d+' hari.');
+  }
+  refresh();
+}
+
+function sell(){
+  let sum=0;
+  S.inv.forEach((n,i)=>sum+=n*CR[i].p);
+  if(!sum)return say('Belum ada hasil panen untuk dijual.');
+  S.coin+=sum;S.inv=[0,0,0];
+  say('Terjual Rp'+sum+'.');refresh();
+}
+
+function sleep(){
+  for(const k in S.crop){
+    const c=S.crop[k];
+    if(S.soil[k]==2&&c.g<CR[c.t].d)c.g++;
+  }
+  for(const k in S.soil)S.soil[k]=1;
+  S.day++;S.en=30;
+  say('Hari '+S.day+'. Tanaman yang disiram sudah tumbuh.');
+  refresh();
+}
+
+function refresh(){
+  $('hud').innerHTML='<span>Hari <b>'+S.day+'</b></span><span>Rp <b>'+S.coin+'</b></span><span>Tenaga <b>'+S.en+'</b></span><span>Panen: '+CR.map((c,i)=>c.n+' '+S.inv[i]).join(' · ')+'</span>';
+  document.querySelectorAll('#tools button').forEach((b,i)=>b.classList.toggle('on',i==S.tool));
+  save();draw();
+}
+
+function draw(){
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    g.fillStyle=(x+y)%2?'#5fa04f':'#68a956';
+    g.fillRect(x*T,y*T,T,T);
+    const k=x+','+y,s=S.soil[k];
+    if(s){g.fillStyle=s==2?'#4e3320':'#7a5230';g.fillRect(x*T,y*T,T,T);g.fillStyle='rgba(0,0,0,.15)';g.fillRect(x*T,y*T+T-2,T,2)}
+    const c=S.crop[k];
+    if(c){
+      const cr=CR[c.t],f=c.g/cr.d,cx=x*T+8,by=y*T+14;
+      g.fillStyle='#2f7d32';g.fillRect(cx-1,by-2-Math.round(f*8),2,2+Math.round(f*8));
+      if(f<1){g.fillRect(cx-3,by-4-Math.round(f*5),6,2)}
+      else{g.fillStyle=cr.c;g.fillRect(cx-3,by-12,6,6)}
+    }
+  }
+  g.fillStyle='#c9a36a';g.fillRect(T,0,T*4,T*3);
+  g.fillStyle='#a33b2b';g.fillRect(T,0,T*4,T*1.5);
+  g.fillStyle='#5b3a1e';g.fillRect(T*2+3,T*2-2,10,T+2);
+  g.fillStyle='#8a5a2b';g.fillRect(17*T+1,2*T+2,T-2,T-3);
+  g.fillStyle='#b8844a';g.fillRect(17*T+1,2*T+2,T-2,4);
+  const px=S.x*T,py=S.y*T;
+  g.fillStyle='#2f5fa8';g.fillRect(px+4,py+7,8,7);
+  g.fillStyle='#f0c9a0';g.fillRect(px+4,py+2,8,6);
+  g.fillStyle='#e0b84a';g.fillRect(px+3,py+1,10,3);
+  g.fillStyle='#222';
+  if(S.dir==2){g.fillRect(px+5,py+5,2,2);g.fillRect(px+9,py+5,2,2)}
+  if(S.dir==1)g.fillRect(px+10,py+5,2,2);
+  if(S.dir==3)g.fillRect(px+4,py+5,2,2);
+  const fx=S.x+DX[S.dir],fy=S.y+DY[S.dir];
+  if(!solid(fx,fy)||house(fx,fy)||box(fx,fy)){
+    g.strokeStyle='rgba(255,255,255,.7)';g.strokeRect(fx*T+.5,fy*T+.5,T-1,T-1);
+  }
+}
+
+let held=null;
+document.querySelectorAll('#pad button').forEach(b=>{
+  const d=+b.dataset.d;
+  b.addEventListener('pointerdown',e=>{e.preventDefault();held=d;move(d)});
+  ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>{if(held===d)held=null}));
+});
+setInterval(()=>{if(held!==null)move(held)},150);
+$('act').addEventListener('pointerdown',e=>{e.preventDefault();act()});
+TOOLS.forEach((n,i)=>{
+  const b=document.createElement('button');
+  b.textContent=n;
+  b.addEventListener('pointerdown',e=>{e.preventDefault();S.tool=i;refresh()});
+  $('tools').appendChild(b);
+});
+addEventListener('keydown',e=>{
+  const m={ArrowUp:0,w:0,ArrowRight:1,d:1,ArrowDown:2,s:2,ArrowLeft:3,a:3}[e.key];
+  if(m!==undefined){e.preventDefault();move(m)}
+  else if(e.key==' '||e.key=='e'||e.key=='Enter'){e.preventDefault();act()}
+  else if(e.key>='1'&&e.key<='5'){S.tool=+e.key-1;refresh()}
+});
+$('rst').onclick=()=>{if(confirm('Hapus progres dan mulai dari awal?')){S=fresh();say('Ladang baru siap.');refresh()}};
+
+function fit(){
+  const s=Math.max(200,Math.min(innerWidth-16,(innerHeight-300)*320/224,800));
+  cv.style.width=s+'px';cv.style.height=(s*224/320)+'px';
+}
+addEventListener('resize',fit);
+fit();refresh();
+say('Pilih Cangkul, olah tanah, tanam benih, siram, lalu tidur di rumah.');
+</script>
+</body>
+</html>
